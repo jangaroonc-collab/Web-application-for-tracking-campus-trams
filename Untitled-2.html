@@ -1,0 +1,458 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Silpakorn Tram Tracking — สนามจันทร์ นครปฐม</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      background: #f1f5f9;
+      color: #0f172a;
+      display: flex;
+      flex-direction: column;
+      min-height: 100vh;
+    }
+    header {
+      background: #1e3a8a;
+      color: #ffffff;
+      padding: 12px 18px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    header h1 {
+      margin: 0;
+      font-size: 1.05rem;
+    }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+    select, button {
+      padding: 6px 10px;
+      border-radius: 6px;
+      border: 1px solid #cbd5e1;
+      font-size: 0.9rem;
+      cursor: pointer;
+    }
+    button {
+      background: #2563eb;
+      color: #fff;
+      border: none;
+      font-weight: 600;
+    }
+    button.secondary {
+      background: #e2e8f0;
+      color: #0f172a;
+    }
+    main {
+      display: flex;
+      flex: 1;
+      min-height: 520px;
+    }
+    #map {
+      flex: 2;
+      min-height: 460px;
+    }
+    aside {
+      flex: 1;
+      min-width: 300px;
+      background: #ffffff;
+      border-left: 1px solid #e2e8f0;
+      padding: 14px;
+      overflow-y: auto;
+    }
+    .card {
+      border: 1px solid #e2e8f0;
+      border-radius: 8px;
+      padding: 12px;
+      margin-bottom: 12px;
+      background: #f8fafc;
+    }
+    .card h2 {
+      margin: 0 0 8px 0;
+      font-size: 0.95rem;
+    }
+    .alert-banner {
+      display: none;
+      background: #fef3c7;
+      border: 1px solid #f59e0b;
+      color: #92400e;
+      padding: 10px 12px;
+      border-radius: 8px;
+      margin-bottom: 12px;
+      font-weight: 600;
+    }
+    .stop-item {
+      padding: 6px 0;
+      border-bottom: 1px dashed #cbd5e1;
+      font-size: 0.88rem;
+    }
+    .stop-item:last-child {
+      border-bottom: none;
+    }
+    .hint {
+      font-size: 0.8rem;
+      color: #475569;
+      margin-top: 6px;
+    }
+    @media (max-width: 820px) {
+      main { flex-direction: column; }
+      #map { min-height: 340px; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>เว็ปแอปพลิเคชันติดตามรถรางภายในมหาวิทยาลัย</h1>
+    <div class="controls">
+      <select id="routeSelect" title="เลือกเส้นทาง">
+        <option value="loop">เส้นทางวนรอบวิทยาเขต</option>
+        <option value="sakaew">สายหน้ามอ → โรงอาหารสระแก้ว</option>
+        <option value="library">สายหน้ามอ → หอสมุดและคณะวิทย์ฯ</option>
+        <option value="phetcharat">สายหน้ามอ → โรงอาหารเพชรรัตน</option>
+        <option value="decorative">สายหน้ามอ → คณะมัณฑนศิลป์</option>
+        <option value="engineering">สายหน้ามอ → คณะวิศวกรรมศาสตร์</option>
+      </select>
+      <select id="radiusSelect" title="รัศมี Geofencing">
+        <option value="10">รัศมี 10 ม.</option>
+        <option value="20" selected>รัศมี 20 ม.</option>
+        <option value="30">รัศมี 30 ม.</option>
+        <option value="40">รัศมี 40 ม.</option>
+        <option value="50">รัศมี 50 ม.</option>
+      </select>
+      <button id="toggleSimBtn" type="button">หยุดจำลอง</button>
+      <button id="myLocBtn" class="secondary" type="button">ตำแหน่งของฉัน</button>
+    </div>
+  </header>
+
+  <main>
+    <div id="map"></div>
+    <aside>
+      <div id="alertBanner" class="alert-banner"></div>
+
+      <div class="card">
+        <h2>สถานะรถราง (รถรางคันที่ 1)</h2>
+        <div id="tramStatus">กำลังเริ่มระบบ...</div>
+        <div id="pickedCoord" class="hint">คลิกบนแผนที่เพื่อดูพิกัด [lat, lon]</div>
+      </div>
+
+      <div class="card">
+        <h2>เลือกจุดจอดที่ต้องการแจ้งเตือน</h2>
+        <select id="targetStopSelect" style="width: 100%; margin-bottom: 8px;"></select>
+        <div id="targetEta">กรุณาเลือกจุดจอด</div>
+      </div>
+
+      <div class="card">
+        <h2>ระยะห่างและเวลาถึงโดยประมาณ (ETA)</h2>
+        <div id="allStopsList"></div>
+      </div>
+    </aside>
+  </main>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script>
+    const CAMPUS_CENTER = [13.8188, 100.0394];
+    const CAMPUS_BOUNDS = [
+      [13.8125, 100.0320],
+      [13.8255, 100.0480]
+    ];
+
+    const STOPS = [
+      { id: "p1", name: "จุดที่ 1 (หน้ามอ)", lat: 13.8156620, lon: 100.0404850 },
+      { id: "p2", name: "จุดที่ 2 (คณะอักษรศาสตร์)", lat: 13.8167860, lon: 100.0403340 },
+      { id: "p3", name: "จุดที่ 3 (โรงอาหารสระแก้ว)", lat: 13.8179840, lon: 100.0402380 },
+      { id: "p4", name: "จุดที่ 4 (หอสมุดศิลปากรและคณะวิทยาศาสตร์)", lat: 13.8198250, lon: 100.0398380 },
+      { id: "p5", name: "จุดที่ 5 (โรงอาหารเพชรรัตน)", lat: 13.8210780, lon: 100.0398380 },
+      { id: "p6", name: "จุดที่ 6 (โรงพิมพ์)", lat: 13.8229870, lon: 100.0395160 },
+      { id: "p7", name: "จุดที่ 7 (คณะมัณฑนศิลป์)", lat: 13.8219770, lon: 100.0372850 },
+      { id: "p8", name: "จุดที่ 8 (คณะวิศวกรรมศาสตร์)", lat: 13.8209770, lon: 100.0383360 },
+      { id: "p9", name: "จุดที่ 9 (ตลาดเย็นศิลปากร(อินดี้))", lat: 13.8214350, lon: 100.0391410 },
+      { id: "p10", name: "จุดที่ 10 (หอเพรชรัตร2)", lat: 13.8217990, lon: 100.0398050 }
+    ];
+
+    const LOOP_COORDS = STOPS.map((s) => [s.lat, s.lon]).concat([[STOPS[0].lat, STOPS[0].lon]]);
+
+    const ROUTES = {
+      loop: LOOP_COORDS,
+      sakaew: [
+        [13.81542, 100.03982], [13.81658, 100.03974], [13.81788, 100.03966]
+      ],
+      library: [
+        [13.81542, 100.03982], [13.81788, 100.03966], [13.81875, 100.04012]
+      ],
+      phetcharat: [
+        [13.81542, 100.03982], [13.81875, 100.04012], [13.81995, 100.04018], [13.82055, 100.04015]
+      ],
+      decorative: [
+        [13.81542, 100.03982], [13.82055, 100.04015], [13.82215, 100.03985], [13.82065, 100.03755]
+      ],
+      engineering: [
+        [13.81542, 100.03982], [13.82055, 100.04015], [13.82215, 100.03985], [13.81955, 100.03895]
+      ]
+    };
+
+    const map = L.map("map", {
+      center: CAMPUS_CENTER,
+      zoom: 16,
+      minZoom: 15,
+      maxZoom: 19,
+      maxBounds: CAMPUS_BOUNDS
+    });
+
+    const osmLayer = L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      attribution: "&copy; OpenStreetMap contributors",
+      maxZoom: 19
+    }).addTo(map);
+
+    const satLayer = L.tileLayer(
+      "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+      { attribution: "Tiles &copy; Esri", maxZoom: 19 }
+    );
+
+    L.control.layers(
+      { "OpenStreetMap": osmLayer, "ภาพถ่ายดาวเทียม": satLayer },
+      null,
+      { position: "topright" }
+    ).addTo(map);
+
+    function haversineKm(lat1, lon1, lat2, lon2) {
+      const R = 6371;
+      const toRad = (d) => (d * Math.PI) / 180;
+      const dLat = toRad(lat2 - lat1);
+      const dLon = toRad(lon2 - lon1);
+      const a =
+        Math.sin(dLat / 2) ** 2 +
+        Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+      return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    }
+
+    let audioCtx = null;
+
+    function getAudioContext() {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return null;
+      if (!audioCtx) {
+        audioCtx = new AudioCtx();
+      }
+      if (audioCtx.state === "suspended") {
+        audioCtx.resume();
+      }
+      return audioCtx;
+    }
+
+    document.addEventListener("pointerdown", () => {
+      getAudioContext();
+    }, { once: false });
+
+    function playAlertSound() {
+      const ctx = getAudioContext();
+      if (!ctx) return;
+
+      const beepCount = 3;
+      const beepDuration = 0.22;
+      const gapDuration = 0.14;
+
+      for (let i = 0; i < beepCount; i++) {
+        const startTime = ctx.currentTime + i * (beepDuration + gapDuration);
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(880, startTime);
+
+        gain.gain.setValueAtTime(0.001, startTime);
+        gain.gain.exponentialRampToValueAtTime(0.25, startTime + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.001, startTime + beepDuration);
+
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+
+        osc.start(startTime);
+        osc.stop(startTime + beepDuration + 0.02);
+      }
+    }
+
+    let currentRouteKey = "loop";
+    let stopMarkers = [];
+    let stopCircles = [];
+    let tramMarker = null;
+    let userMarker = null;
+    let pointIndex = 0;
+    let isSimulating = true;
+    let notifiedStopId = null;
+
+    const routeSelect = document.getElementById("routeSelect");
+    const radiusSelect = document.getElementById("radiusSelect");
+    const targetStopSelect = document.getElementById("targetStopSelect");
+    const toggleSimBtn = document.getElementById("toggleSimBtn");
+    const myLocBtn = document.getElementById("myLocBtn");
+    const alertBanner = document.getElementById("alertBanner");
+    const pickedCoord = document.getElementById("pickedCoord");
+
+    STOPS.forEach((s) => {
+      const opt = document.createElement("option");
+      opt.value = s.id;
+      opt.textContent = s.name;
+      targetStopSelect.appendChild(opt);
+    });
+
+    function drawStopsAndCircles() {
+      stopMarkers.forEach((m) => map.removeLayer(m));
+      stopCircles.forEach((c) => map.removeLayer(c));
+      stopMarkers = [];
+      stopCircles = [];
+      const radiusMeters = Number(radiusSelect.value);
+
+      STOPS.forEach((s) => {
+        const marker = L.marker([s.lat, s.lon])
+          .addTo(map)
+          .bindPopup(`<strong>${s.name}</strong><br/>${s.lat.toFixed(5)}, ${s.lon.toFixed(5)}`);
+        const circle = L.circle([s.lat, s.lon], {
+          radius: radiusMeters,
+          color: "#16a34a",
+          fillColor: "#22c55e",
+          fillOpacity: 0.14,
+          weight: 1.5
+        }).addTo(map);
+        stopMarkers.push(marker);
+        stopCircles.push(circle);
+      });
+    }
+
+    function resetRouteSimulation() {
+      const coords = ROUTES[currentRouteKey] || ROUTES.loop;
+      pointIndex = 0;
+      updateTramPosition(coords[0][0], coords[0][1], 18, "กำลังให้บริการ");
+    }
+
+    function updateTramPosition(lat, lon, speedKmh, statusText) {
+      if (!tramMarker) {
+        tramMarker = L.circleMarker([lat, lon], {
+          radius: 9,
+          color: "#991b1b",
+          fillColor: "#ef4444",
+          fillOpacity: 0.95,
+          weight: 2
+        }).addTo(map).bindPopup("รถรางคันที่ 1");
+      } else {
+        tramMarker.setLatLng([lat, lon]);
+      }
+
+      const radiusMeters = Number(radiusSelect.value);
+      const chosenId = targetStopSelect.value;
+
+      document.getElementById("tramStatus").innerHTML = `
+        สถานะ: <strong>${statusText}</strong><br/>
+        ความเร็ว: <strong>${speedKmh} กม./ชม.</strong><br/>
+        พิกัด: ${lat.toFixed(5)}, ${lon.toFixed(5)}<br/>
+        เวลาอัปเดต: ${new Date().toLocaleTimeString("th-TH")}
+      `;
+
+      const listHtml = STOPS.map((stop) => {
+        const distKm = haversineKm(lat, lon, stop.lat, stop.lon);
+        const distM = Math.round(distKm * 1000);
+        const speedForEta = speedKmh > 1 ? speedKmh : 15;
+        const etaMin = ((distKm / speedForEta) * 60).toFixed(1);
+
+        if (stop.id === chosenId) {
+          document.getElementById("targetEta").innerHTML = `
+            ป้าย: <strong>${stop.name}</strong><br/>
+            ระยะห่าง: <strong>${distM} เมตร</strong> | คาดว่าจะถึงใน: <strong>${etaMin} นาที</strong>
+          `;
+
+          if (distM <= radiusMeters && notifiedStopId !== stop.id) {
+            notifiedStopId = stop.id;
+            alertBanner.style.display = "block";
+            alertBanner.textContent = `แจ้งเตือน: รถรางเข้าใกล้ "${stop.name}" แล้ว (ระยะ ${distM} ม.)`;
+            playAlertSound();
+          } else if (distM > radiusMeters && notifiedStopId === stop.id) {
+            notifiedStopId = null;
+            alertBanner.style.display = "none";
+          }
+        }
+
+        return `
+          <div class="stop-item">
+            <strong>${stop.name}</strong><br/>
+            ห่าง ${distM} ม. · ประมาณ ${etaMin} นาที
+          </div>
+        `;
+      }).join("");
+
+      document.getElementById("allStopsList").innerHTML = listHtml;
+    }
+
+    map.on("click", (e) => {
+      const lat = e.latlng.lat.toFixed(5);
+      const lon = e.latlng.lng.toFixed(5);
+      pickedCoord.textContent = `พิกัดที่คลิก: lat: ${lat}, lon: ${lon}`;
+    });
+
+    drawStopsAndCircles();
+    resetRouteSimulation();
+
+    routeSelect.addEventListener("change", () => {
+      currentRouteKey = routeSelect.value;
+      notifiedStopId = null;
+      alertBanner.style.display = "none";
+      resetRouteSimulation();
+    });
+
+    radiusSelect.addEventListener("change", () => {
+      notifiedStopId = null;
+      drawStopsAndCircles();
+    });
+
+    targetStopSelect.addEventListener("change", () => {
+      notifiedStopId = null;
+      alertBanner.style.display = "none";
+    });
+
+    toggleSimBtn.addEventListener("click", () => {
+      isSimulating = !isSimulating;
+      toggleSimBtn.textContent = isSimulating ? "หยุดจำลอง" : "เริ่มจำลองต่อ";
+    });
+
+    myLocBtn.addEventListener("click", () => {
+      if (!navigator.geolocation) {
+        alert("เบราว์เซอร์นี้ไม่รองรับ Geolocation");
+        return;
+      }
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          const { latitude, longitude } = pos.coords;
+          if (userMarker) map.removeLayer(userMarker);
+          userMarker = L.marker([latitude, longitude]).addTo(map).bindPopup("ตำแหน่งของฉัน").openPopup();
+          map.setView([latitude, longitude], 17);
+        },
+        () => {
+          alert("ไม่สามารถดึงตำแหน่งปัจจุบันได้ กรุณาอนุญาตการเข้าถึงตำแหน่ง");
+        }
+      );
+    });
+
+    setInterval(() => {
+      if (!isSimulating) return;
+      const coords = ROUTES[currentRouteKey] || ROUTES.loop;
+      pointIndex = (pointIndex + 1) % coords.length;
+      const [lat, lon] = coords[pointIndex];
+      const isStopping = pointIndex % 3 === 0;
+      updateTramPosition(
+        lat,
+        lon,
+        isStopping ? 0 : 18,
+        isStopping ? "จอดรับ-ส่งผู้โดยสาร" : "กำลังให้บริการ"
+      );
+    }, 2000);
+  </script>
+</body>
+</html>
